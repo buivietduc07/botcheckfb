@@ -466,21 +466,29 @@ function buildUrl(target) {
 
 function probeList(target) {
   const list = [];
-  // 🔥 mobile probe TRƯỚC để có dữ liệu strict check
+
+  // Mobile probe trước
   if (CONFIG.mobileProbe) {
     const u =
       target.type === 'uid'
         ? `https://m.facebook.com/profile.php?id=${target.value}`
         : `https://m.facebook.com/${target.value}`;
+
     list.push({ url: u, ua: UA_MOBILE });
   }
+
+  // Desktop probe
   if (CONFIG.desktopProbe) {
     const u =
       target.type === 'uid'
         ? `https://www.facebook.com/profile.php?id=${target.value}&locale=en_US`
         : `https://www.facebook.com/${target.value}/?locale=en_US`;
+
     list.push({ url: u, ua: UA_DESKTOP });
   }
+
+  return list;
+}
 /** Chốt kết quả từ tất cả các lần probe */
 function classify(probes, target) {
   const sigs = probes.map(extractSignals);
