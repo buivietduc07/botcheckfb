@@ -1,17 +1,4 @@
 'use strict';
-
-/**
- * ============================================================================
- *  FB ACCOUNT STATUS CHECKER — Telegram Bot (v2)
- *  Kiểm tra acc Facebook còn sống hay die, phân loại nhiều dạng die:
- *    282 / 956 / không tồn tại / vô hiệu hoá / tạm ngưng / nội dung không
- *    khả dụng / checkpoint (FAQ) / bị chặn tạm (429) / login-wall.
- *
- *  Cách chạy:  BOT_TOKEN=xxx node index.js
- *  (tuỳ chọn)  FB_COOKIE="c_user=...; xs=...; datr=..."   <-- quan trọng!
- * ============================================================================
- */
-
 const axios = require('axios');
 const TelegramBotModule = require('node-telegram-bot-api');
 const TelegramBot = TelegramBotModule.TelegramBot || TelegramBotModule;
@@ -159,9 +146,13 @@ function parseInput(raw) {
   const first = segs[0].toLowerCase();
 
   // /share/xxx  -> cần resolve redirect
-  if (first === 'share' || first === 'sharer') {
-    return { type: 'share', value: path, raw };
-  }
+if (
+  first === 'share' ||
+  first === 'sharer' ||
+  first === 'sharer.php'
+) {
+  return { type: 'share', value: path, raw };
+}
 
   // /people/Ten-Nguyen/100012345678
   if (first === 'people' && segs.length >= 3 && /^\d{1,20}$/.test(segs[segs.length - 1])) {
@@ -490,17 +481,6 @@ function probeList(target) {
         : `https://www.facebook.com/${target.value}/?locale=en_US`;
     list.push({ url: u, ua: UA_DESKTOP });
   }
-  if (CONFIG.mobileProbe) {
-    const u =
-      target.type === 'uid'
-        ? `https://m.facebook.com/profile.php?id=${target.value}`
-        : `https://m.facebook.com/${target.value}`;
-    list.push({ url: u, ua: UA_MOBILE });
-  }
-  if (!list.length) list.push({ url: buildUrl(target), ua: UA_DESKTOP });
-  return list;
-}
-
 /** Chốt kết quả từ tất cả các lần probe */
 function classify(probes, target) {
   const sigs = probes.map(extractSignals);
@@ -723,13 +703,33 @@ function classify(probes, target) {
 }
 
 /* ============================== CHECK ============================== */
-
 async function resolveShareLink(target, cookie) {
-  const url = `https://www.facebook.com/${String(target.value).replace(/^\/+/, '')}`;
-  const r = await fetchPage(url, UA_MOBILE, cookie);
-  if (!r.finalUrl) return null;
-  const parsed = parseInput(r.finalUrl);
-  return parsed && parsed.type !== 'share' ? parsed : null;
+  const path = String(target.value).replace(/^\/+/, '');
+
+  const urls = [
+    `https://www.facebook.com/${path}`,
+    `https://m.facebook.com/${path}`,
+  ];
+
+  for (const url of urls) {
+    const r = await fetchPage(url, UA_MOBILE, cookie);
+
+    const candidates = [
+      r.finalUrl,
+      metaContent(r.html || '', 'og:url'),
+      r.html.match(/https?:\\?\/\\?\/(?:www\.|m\.)?facebook\.com\/[^"'<> ]+/i)?.[0]
+    ].filter(Boolean);
+
+    for (const candidate of candidates) {
+      const parsed = parseInput(candidate);
+
+      if (parsed && parsed.type !== 'share') {
+        return parsed;
+      }
+    }
+  }
+
+  return null;
 }
 
 async function checkTarget(input, opts = {}) {
