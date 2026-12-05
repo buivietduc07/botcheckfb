@@ -534,8 +534,8 @@ function classify(probes, target) {
         return {
           status: 'LIVE',
           evidence: [
-            `Mobile check: Name "${strict.ogTitle}"`,
-            `Mobile check: có deep link fb://profile/${target.value}`,
+            `Name "${strict.ogTitle}"`,
+            `link fb://profile/${target.value}`,
           ],
           probes: sigs, target,
           name: strict.ogTitle,
