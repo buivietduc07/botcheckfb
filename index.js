@@ -505,7 +505,7 @@ function classify(probes, target) {
       // Ưu tiên bắt các tín hiệu die đặc biệt trước
       if (strict.has282) {
         return { status: 'DIE_282',
-          evidence: ['Mobile check: error_code 282 (bị khoá quyền truy cập)'],
+          evidence: [' error_code 282 (bị khoá quyền truy cập)'],
           probes: sigs, target };
       }
       if (strict.has956) {
@@ -515,17 +515,17 @@ function classify(probes, target) {
       }
       if (strict.hasDisabled) {
         return { status: 'DIE_DISABLED',
-          evidence: ['Mobile check: tài khoản bị vô hiệu hoá'],
+          evidence: [' tài khoản bị vô hiệu hoá'],
           probes: sigs, target };
       }
       if (strict.hasSuspended) {
         return { status: 'DIE_SUSPENDED',
-          evidence: ['Mobile check: tài khoản bị tạm ngưng'],
+          evidence: [' tài khoản bị tạm ngưng'],
           probes: sigs, target };
       }
       if (strict.hasCheckpoint) {
         return { status: 'FAQ',
-          evidence: ['Mobile check: checkpoint / yêu cầu xác minh danh tính'],
+          evidence: [' checkpoint / yêu cầu xác minh danh tính'],
           probes: sigs, target };
       }
 
