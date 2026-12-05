@@ -1,0 +1,19 @@
+{
+  "name": "fb-check-bot",
+  "version": "2.0.0",
+  "description": "Telegram bot check acc Facebook live/die, phan loai nhieu dang die",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "web": "node server.js",
+    "test": "node test/run.js"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "node-telegram-bot-api": "0.66.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}
