@@ -65,7 +65,32 @@ function decodeEntities(s) {
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)));
 }
+function hasFbErrorCode(html, code) {
+  let source = decodeEntities(String(html || ''));
 
+  // Chuẩn hoá JSON bị escape và URL-encoded
+  source = source
+    .replace(/\\u0022/gi, '"')
+    .replace(/\\u003a/gi, ':')
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\x22/gi, '"')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
+    .replace(/%22/gi, '"')
+    .replace(/%3a/gi, ':')
+    .replace(/%3d/gi, '=');
+
+  const n = String(code);
+
+  const patterns = [
+    new RegExp(`["']?error[_-]?code["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
+    new RegExp(`["']?error["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
+    new RegExp(`[?&]error[_-]?code=${n}(?:[&#\\s"']|$)`, 'i'),
+    new RegExp(`error\\s+${n}(?!\\d)`, 'i'),
+  ];
+
+  return patterns.some((pattern) => pattern.test(source));
+}
 function hasAny(haystack, needles) {
   for (const n of needles) {
     if (haystack.includes(n)) return true;
@@ -267,18 +292,8 @@ function checkMobileStrict(html, uid) {
   // 3) tín hiệu die
   const hasDisabled  = /account has been disabled|tài khoản.*(vô hiệu|khóa)/i.test(html);
   const hasSuspended = /account has been suspended|tài khoản.*tạm ngưng/i.test(html);
-
-  const has282 =
-    /"error_code"\s*:\s*"?282"?/.test(html) ||
-    /[?&]error_code=282\b/.test(html) ||
-    /"error"\s*:\s*282\b/.test(html) ||
-    /error_code["']?\s*[:=]\s*["']?282/i.test(html);
-
-  const has956 =
-    /"error_code"\s*:\s*"?956"?/.test(html) ||
-    /[?&]error_code=956\b/.test(html) ||
-    /"error"\s*:\s*956\b/.test(html) ||
-    /error_code["']?\s*[:=]\s*["']?956/i.test(html);
+  const has282 = hasFbErrorCode(html, 282);
+  const has956 = hasFbErrorCode(html, 956);
 
   const rawCheckpoint =
     /checkpoint/i.test(html) ||
@@ -331,16 +346,9 @@ function extractSignals(probe) {
     html,
 
     // ---- die / khoá ----
-    die282:
-      /"error_code"\s*:\s*"?282"?/.test(html) ||
-      /[?&]error_code=282\b/.test(html) ||
-      /"error"\s*:\s*282\b/.test(html) ||
-      /error_code["']?\s*[:=]\s*["']?282/i.test(html),
-    die956:
-      /"error_code"\s*:\s*"?956"?/.test(html) ||
-      /[?&]error_code=956\b/.test(html) ||
-      /"error"\s*:\s*956\b/.test(html) ||
-      /error_code["']?\s*[:=]\s*["']?956/i.test(html),
+// ---- die / khoá ----
+die282: hasFbErrorCode(html, 282),
+die956: hasFbErrorCode(html, 956),
 
     disabled: hasAny(lower, [
       'tài khoản của bạn đã bị vô hiệu',
