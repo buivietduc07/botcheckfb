@@ -276,6 +276,11 @@ function checkMobileStrict(html, uid) {
   const hasSuspended = /account has been suspended|tài khoản.*tạm ngưng/i.test(html);
   const has282 = hasFbErrorCode(html, 282);
   const has956 = hasFbErrorCode(html, 956);
+  
+  // Nhận diện Login Wall
+  const isLogin = /^(log in to facebook|log into facebook|đăng nhập facebook)/i.test(ogTitle) || 
+                  /id=["']?login_form/i.test(html) || 
+                  /\/login\/?\?/i.test(html);
 
   const badTitle = !ogTitle || /^(facebook|log in to facebook|đăng nhập facebook|facebook\s*[–-]\s*log)/i.test(ogTitle);
 
@@ -287,8 +292,9 @@ function checkMobileStrict(html, uid) {
     hasSuspended,
     has282,
     has956,
+    isLogin,
     isLive: !badTitle && hasDeepLink,
-    isDead: badTitle && !hasDeepLink,
+    isDead: badTitle && !hasDeepLink && !isLogin,
   };
 }
 
@@ -320,6 +326,14 @@ function extractSignals(probe) {
     hasFbErrorCode(html, 956) ||
     /"error"\s*:\s*956\b/.test(decodeEntities(html)) ||
     /"error_code"\s*:\s*956\b/.test(decodeEntities(html));
+
+  // Login wall check
+  const loginWall =
+    /id=["']?login_form/i.test(html) ||
+    /\/login\/?\?/.test(finalLower) ||
+    /\/login\/?$/.test(finalLower) ||
+    /^(log in to facebook|log into facebook|đăng nhập facebook|facebook\s*[–-]\s*log in)/i.test(title) ||
+    /^(log in to facebook|log into facebook|đăng nhập facebook)/i.test(ogTitle);
 
   const sig = {
     httpStatus: probe.status,
@@ -381,9 +395,11 @@ function extractSignals(probe) {
       hasAny(lower, ['tưởng nhớ', 'in memory of', 'memorialized profile']),
 
     // ---- checkpoint / FAQ ----
+    // Đã thêm điều kiện !loginWall để không bị nhầm lẫn với Login Wall
     checkpoint:
       !die282 &&
       !die956 &&
+      !loginWall &&
       (
         /"checkpoint_required"\s*:\s*true/i.test(html) ||
         /\/checkpoint\//i.test(finalLower) ||
@@ -399,13 +415,7 @@ function extractSignals(probe) {
       ),
 
     // ---- login wall ----
-    loginWall:
-      /id=["']?login_form/i.test(html) ||
-      /\/login\/?\?/.test(finalLower) ||
-      /\/login\/?$/.test(finalLower) ||
-      /^(log in to facebook|log into facebook|đăng nhập facebook|facebook\s*[–-]\s*log in)/i.test(
-        title
-      ),
+    loginWall,
 
     // ---- live ----
     ogTitle,
@@ -494,7 +504,7 @@ function classify(probes, target) {
   const sigs = probes.map(extractSignals);
   const evidence = [];
 
-  // ✅ ƯU TIÊN TUYỆT ĐỐI 282/956 trước mọi thứ (kể cả checkpoint / FAQ)
+  // 1. Ưu tiên tuyệt đối lỗi 282 / 956
   const p282 = sigs.find((s) => s.die282);
   if (p282) {
     return {
@@ -515,7 +525,7 @@ function classify(probes, target) {
     };
   }
 
-  // 🔥 STRICT CHECK mobile — dùng URL GỐC (s.url) thay vì finalUrl
+  // 2. Check Mobile (ưu tiên url gốc)
   if (target && target.type === 'uid') {
     const mobileSig = sigs.find(
       (s) => s.html &&
@@ -546,6 +556,14 @@ function classify(probes, target) {
           evidence: ['tài khoản bị tạm ngưng'],
           probes: sigs, target };
       }
+      
+      // Nếu Login Wall xuất hiện, trả về LOGIN_WALL thay vì FAQ
+      if (strict.isLogin) {
+         return { status: 'LOGIN_WALL',
+          evidence: ['Facebook yêu cầu đăng nhập (Login Wall)'],
+          probes: sigs, target };
+      }
+
       if (strict.hasCheckpoint) {
         return { status: 'FAQ',
           evidence: ['checkpoint / yêu cầu xác minh danh tính'],
@@ -647,6 +665,20 @@ function classify(probes, target) {
     };
   }
 
+  // Login wall (ưu tiên trước FAQ)
+  const pLogin = find((s) => s.loginWall);
+  if (pLogin) {
+    return {
+      status: 'LOGIN_WALL',
+      evidence: [
+        'Facebook trả trang đăng nhập thay vì nội dung',
+        'Không có cookie → không đọc được trạng thái thật của acc',
+      ],
+      probes: sigs,
+      target,
+    };
+  }
+
   // Checkpoint / FAQ
   const pCp = find((s) => s.checkpoint);
   if (pCp) {
@@ -682,19 +714,6 @@ function classify(probes, target) {
     return {
       status: 'RATE_LIMIT',
       evidence: ['Facebook trả 429 — IP đang bị giới hạn tốc độ, thử lại sau 1–2 phút'],
-      probes: sigs,
-      target,
-    };
-  }
-
-  const pLogin = find((s) => s.loginWall);
-  if (pLogin) {
-    return {
-      status: 'LOGIN_WALL',
-      evidence: [
-        'Facebook trả trang đăng nhập thay vì nội dung',
-        'Không có cookie → không đọc được trạng thái thật của acc',
-      ],
       probes: sigs,
       target,
     };
@@ -784,40 +803,4 @@ function formatDetail(input, result) {
   msg += `────────────────────\n`;
   msg += `📥 Input: <code>${escapeHtml(input)}</code>\n`;
   if (result.url) msg += `🔗 URL: ${escapeHtml(result.url)}\n`;
-  if (result.name) msg += `👤 Tên: <b>${escapeHtml(result.name)}</b>\n`;
-  if (result.uid) msg += `🆔 UID: <code>${escapeHtml(result.uid)}</code>\n`;
-  msg += `📊 Trạng thái: <b>${m.icon} ${escapeHtml(m.label)}</b>\n`;
-  msg += `────────────────────\n`;
-  msg += `🧾 Thông tin:\n`;
-  (result.evidence || []).forEach((e) => {
-    msg += `• ${escapeHtml(e)}\n`;
-  });
-
-  if (result.status === 'LOGIN_WALL') {
-    msg += `\n💡 Set cookie để check chính xác: <code>/setck c_user=...; xs=...</code>`;
-  }
-  if (result.status === 'UNKNOWN') {
-    msg += `\n⚠️ Không đủ bằng chứng để kết luận sống/chết.`;
-    msg += `\n💡 Gợi ý: set cookie qua /setck để tăng độ chính xác.`;
-  }
-
-  return msg;
-}
-
-function formatSummary(results) {
-  const count = { live: 0, die: 0, unknown: 0 };
-  const byStatus = {};
-  for (const r of results) {
-    const m = STATUS_META[r.status] || STATUS_META.UNKNOWN;
-    count[m.verdict] = (count[m.verdict] || 0) + 1;
-    byStatus[r.status] = (byStatus[r.status] || 0) + 1;
-  }
-
-  let head = `📊 <b>KẾT QUẢ: ${results.length} acc</b>\n`;
-  head += `────────────────────\n`;
-  head += `🟢 LIVE: <b>${count.live}</b>\n`;
-  head += `🔴 DIE: <b>${count.die}</b>\n`;
-  head += `⚪ Không xác định: <b>${count.unknown}</b>\n`;
-
-  const dieParts = Object.entries(byStatus)
-    .filter(([s])
+  if (result.name) msg += `👤 Tên: <b>${escapeHtml(result.name)}</b
