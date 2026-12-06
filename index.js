@@ -268,7 +268,15 @@ function checkMobileStrict(html, uid) {
   const m1 = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i);
   const m2 = html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:title["']/i);
   const ogTitle = decodeEntities((m1 && m1[1]) || (m2 && m2[1]) || '').trim();
-
+  const has282 = /* regex đã fix */;
+  const has956 = /* regex đã fix */;
+  
+  const rawCheckpoint =
+    /checkpoint/i.test(html) ||
+    /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
+  
+  // 282/956 là lỗi cứng — ưu tiên hơn checkpoint
+  const hasCheckpoint = rawCheckpoint && !has282 && !has956;
   // 2) deep link
   const hasDeepLink = uid ? html.includes(`fb://profile/${uid}`) : false;
 
@@ -277,8 +285,17 @@ function checkMobileStrict(html, uid) {
                         /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
   const hasDisabled  = /account has been disabled|tài khoản.*(vô hiệu|khóa)/i.test(html);
   const hasSuspended = /account has been suspended|tài khoản.*tạm ngưng/i.test(html);
-  const has282       = /"error_code"\s*:\s*"?282"?/.test(html);
-  const has956       = /"error_code"\s*:\s*"?956"?/.test(html);
+  const has282 =
+    /"error_code"\s*:\s*"?282"?/.test(html) ||
+    /[?&]error_code=282\b/.test(html) ||
+    /"error"\s*:\s*282\b/.test(html) ||
+    /error_code["']?\s*[:=]\s*["']?282/i.test(html);
+  
+  const has956 =
+    /"error_code"\s*:\s*"?956"?/.test(html) ||
+    /[?&]error_code=956\b/.test(html) ||
+    /"error"\s*:\s*956\b/.test(html) ||
+    /error_code["']?\s*[:=]\s*["']?956/i.test(html);
 
   const badTitle = !ogTitle || /^(facebook|log in to facebook|đăng nhập facebook|facebook\s*[–-]\s*log)/i.test(ogTitle);
 
@@ -327,11 +344,13 @@ function extractSignals(probe) {
     die282:
       /"error_code"\s*:\s*"?282"?/.test(html) ||
       /[?&]error_code=282\b/.test(html) ||
-      /"error"\s*:\s*282\b/.test(html),
+      /"error"\s*:\s*282\b/.test(html) ||
+      /error_code["']?\s*[:=]\s*["']?282/i.test(html),
     die956:
       /"error_code"\s*:\s*"?956"?/.test(html) ||
       /[?&]error_code=956\b/.test(html) ||
-      /"error"\s*:\s*956\b/.test(html),
+      /"error"\s*:\s*956\b/.test(html) ||
+      /error_code["']?\s*[:=]\s*["']?956/i.test(html),
 
     disabled: hasAny(lower, [
       'tài khoản của bạn đã bị vô hiệu',
@@ -493,6 +512,15 @@ function probeList(target) {
 function classify(probes, target) {
   const sigs = probes.map(extractSignals);
   const evidence = [];
+
+  const hard282 = sigs.find((s) => s.die282);
+  if (hard282) {
+    return { status: 'DIE_282', evidence: ['error_code 282 (bị khoá quyền truy cập)'], probes: sigs, target };
+  }
+  const hard956 = sigs.find((s) => s.die956);
+  if (hard956) {
+    return { status: 'DIE_956', evidence: ['error_code 956'], probes: sigs, target };
+  }
   // 🔥 STRICT CHECK ưu tiên: dùng trang mobile để phán đoán chuẩn hơn
   if (target && target.type === 'uid') {
     const mobileSig = sigs.find(
@@ -572,28 +600,6 @@ function classify(probes, target) {
   }
 
   const find = (fn) => sigs.find(fn);
-
-  // 1) Lỗi cứng từ Facebook
-  const p282 = find((s) => s.die282);
-  if (p282) {
-    return {
-      status: 'DIE_282',
-      evidence: ['Facebook trả error_code 282 (không có quyền truy cập / acc bị khoá)'],
-      probes: sigs,
-      target,
-    };
-  }
-
-  const p956 = find((s) => s.die956);
-  if (p956) {
-    return {
-      status: 'DIE_956',
-      evidence: ['Facebook trả error_code 956'],
-      probes: sigs,
-      target,
-    };
-  }
-
   const pDisabled = find((s) => s.disabled);
   if (pDisabled) {
     return {
