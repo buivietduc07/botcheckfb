@@ -253,13 +253,6 @@ function titleOf(html) {
   const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   return m ? decodeEntities(m[1]).replace(/\s+/g, ' ').trim() : '';
 }
-/* ============================== STRICT UID CHECK ============================== */
-
-/**
- * Kiểm tra trang mobile m.facebook.com — phương pháp chuẩn nhất để phân biệt
- * LIVE / DIE cho UID.
- *   - LIVE nếu có og:title hợp lệ VÀ có deep link fb://profile/<uid>
- *   - DIE  nếu thiếu cả 2 (trừ khi có tín hiệu checkpoint/disabled)
  */
 function checkMobileStrict(html, uid) {
   if (!html) return { status: 'NO_DATA' };
@@ -268,34 +261,32 @@ function checkMobileStrict(html, uid) {
   const m1 = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']*)["']/i);
   const m2 = html.match(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:title["']/i);
   const ogTitle = decodeEntities((m1 && m1[1]) || (m2 && m2[1]) || '').trim();
-  const has282 = /* regex đã fix */;
-  const has956 = /* regex đã fix */;
-  
-  const rawCheckpoint =
-    /checkpoint/i.test(html) ||
-    /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
-  
-  // 282/956 là lỗi cứng — ưu tiên hơn checkpoint
-  const hasCheckpoint = rawCheckpoint && !has282 && !has956;
+
   // 2) deep link
   const hasDeepLink = uid ? html.includes(`fb://profile/${uid}`) : false;
 
-  // 3) các tín hiệu die đặc biệt (vẫn ưu tiên bắt trước)
-  const hasCheckpoint = /checkpoint/i.test(html) ||
-                        /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
+  // 3) tín hiệu die
   const hasDisabled  = /account has been disabled|tài khoản.*(vô hiệu|khóa)/i.test(html);
   const hasSuspended = /account has been suspended|tài khoản.*tạm ngưng/i.test(html);
+
   const has282 =
     /"error_code"\s*:\s*"?282"?/.test(html) ||
     /[?&]error_code=282\b/.test(html) ||
     /"error"\s*:\s*282\b/.test(html) ||
     /error_code["']?\s*[:=]\s*["']?282/i.test(html);
-  
+
   const has956 =
     /"error_code"\s*:\s*"?956"?/.test(html) ||
     /[?&]error_code=956\b/.test(html) ||
     /"error"\s*:\s*956\b/.test(html) ||
     /error_code["']?\s*[:=]\s*["']?956/i.test(html);
+
+  const rawCheckpoint =
+    /checkpoint/i.test(html) ||
+    /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
+
+  // 282/956 là lỗi cứng — ưu tiên hơn checkpoint
+  const hasCheckpoint = rawCheckpoint && !has282 && !has956;
 
   const badTitle = !ogTitle || /^(facebook|log in to facebook|đăng nhập facebook|facebook\s*[–-]\s*log)/i.test(ogTitle);
 
@@ -521,6 +512,7 @@ function classify(probes, target) {
   if (hard956) {
     return { status: 'DIE_956', evidence: ['error_code 956'], probes: sigs, target };
   }
+
   // 🔥 STRICT CHECK ưu tiên: dùng trang mobile để phán đoán chuẩn hơn
   if (target && target.type === 'uid') {
     const mobileSig = sigs.find(
@@ -530,17 +522,6 @@ function classify(probes, target) {
     if (mobileSig) {
       const strict = checkMobileStrict(mobileSig.html, target.value);
 
-      // Ưu tiên bắt các tín hiệu die đặc biệt trước
-      if (strict.has282) {
-        return { status: 'DIE_282',
-          evidence: [' error_code 282 (bị khoá quyền truy cập)'],
-          probes: sigs, target };
-      }
-      if (strict.has956) {
-        return { status: 'DIE_956',
-          evidence: ['Mobile check: error_code 956'],
-          probes: sigs, target };
-      }
       if (strict.hasDisabled) {
         return { status: 'DIE_DISABLED',
           evidence: [' tài khoản bị vô hiệu hoá'],
@@ -571,6 +552,152 @@ function classify(probes, target) {
           avatar: mobileSig.ogImage || '',
         };
       }
+
+      // DEAD chắc chắn: thiếu og:title hợp lệ + thiếu deep link
+      if (strict.isDead && mobileSig.httpStatus === 200) {
+        return {
+          status: 'DIE_404',
+          evidence: [
+            'Mobile check: không có og:title hợp lệ',
+            `Mobile check: không có deep link fb://profile/${target.value}`,
+          ],
+          probes: sigs, target,
+        };
+      }
+    }
+  }
+
+  if (!sigs.length) {
+    return { status: 'UNKNOWN', evidence: ['Không có phản hồi'], probes: sigs, target };
+  }
+
+  const allNetError = sigs.every((s) => s.networkError && !s.html);
+  if (allNetError) {
+    return {
+      status: 'NET_ERROR',
+      evidence: sigs.map((s) => `Lỗi mạng: ${s.networkError}`),
+      probes: sigs,
+      target,
+    };
+  }
+
+  const find = (fn) => sigs.find(fn);
+
+  const pDisabled = find((s) => s.disabled);
+  if (pDisabled) {
+    return {
+      status: 'DIE_DISABLED',
+      evidence: ['Trang báo: tài khoản đã bị vô hiệu hoá (disabled)'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  const pSusp = find((s) => s.suspended);
+  if (pSusp) {
+    return {
+      status: 'DIE_SUSPENDED',
+      evidence: ['Trang báo: tài khoản bị tạm ngưng / tạm khoá'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 2) LIVE — ưu tiên trước checkpoint vì acc public vẫn xem được
+  const live = sigs
+    .filter((s) => s.httpStatus === 200 && s.liveTitle && s.liveScore >= 3)
+    .sort((a, b) => b.liveScore - a.liveScore)[0];
+
+  if (live) {
+    if (live.memorial) {
+      return {
+        status: 'LIVE_MEMORIAL',
+        evidence: [`Tìm thấy profile (tưởng nhớ): ${live.ogTitle}`],
+        probes: sigs,
+        target,
+        name: live.ogTitle,
+        uid: live.userId,
+        avatar: live.ogImage || '',
+      };
+    }
+    const ev = [`Name "${live.ogTitle}"`, `og:url = ${live.ogUrl || '(none)'}`];
+    if (live.userId) ev.push(`userID = ${live.userId}`);
+    if (live.vanity) ev.push(`vanity = ${live.vanity}`);
+    return {
+      status: 'LIVE',
+      evidence: ev,
+      probes: sigs,
+      target,
+      name: live.ogTitle,
+      uid: live.userId,
+      vanity: live.vanity,
+      avatar: live.ogImage || '',
+    };
+  }
+
+  // 3) Checkpoint / FAQ
+  const pCp = find((s) => s.checkpoint);
+  if (pCp) {
+    return {
+      status: 'FAQ',
+      evidence: ['Trang yêu cầu xác minh danh tính / checkpoint'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 4) Trang không tồn tại
+  const p404 = find((s) => s.pageUnavailable);
+  if (p404) {
+    return {
+      status: 'DIE_404',
+      evidence: ['Facebook: trang không tồn tại / link đã chết'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 5) Nội dung không khả dụng
+  const pContent = find((s) => s.contentUnavailable);
+  if (pContent) {
+    return {
+      status: 'DIE_CONTENT',
+      evidence: ['Facebook: "nội dung này hiện không hiển thị" (đã xoá / bị khoá / chặn xem)'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 6) Bị chặn tạm
+  if (sigs.every((s) => s.httpStatus === 429)) {
+    return {
+      status: 'RATE_LIMIT',
+      evidence: ['Facebook trả 429 — IP đang bị giới hạn tốc độ, thử lại sau 1–2 phút'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 7) Login wall
+  const pLogin = find((s) => s.loginWall);
+  if (pLogin) {
+    return {
+      status: 'LOGIN_WALL',
+      evidence: [
+        'Facebook trả trang đăng nhập thay vì nội dung',
+        'Không có cookie → không đọc được trạng thái thật của acc',
+      ],
+      probes: sigs,
+      target,
+    };
+  }
+
+  // 8) Không đủ bằng chứng
+  sigs.forEach((s) => {
+    if (s.httpStatus) evidence.push(`HTTP ${s.httpStatus}${s.finalUrl ? ' — ' + s.finalUrl : ''}`);
+  });
+  return { status: 'UNKNOWN', evidence: evidence.length ? evidence : ['Thiếu bằng chứng'], probes: sigs, target };
+}
 
       // DEAD chắc chắn: thiếu og:title hợp lệ + thiếu deep link
       if (strict.isDead && mobileSig.httpStatus === 200) {
