@@ -76,15 +76,21 @@ function hasFbErrorCode(html, code) {
   const source = decodeEntities(String(html || ''))
     .replace(/\\u0022/gi, '"')
     .replace(/\\u003a/gi, ':')
-    .replace(/\\u003d/gi, '=');
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\"/g, '"')      // ✅ THÊM: giải escaped quote  \"  ->  "
+    .replace(/\\\\/g, '\\');   // ✅ THÊM: gộp double backslash
 
   const n = String(code);
 
   const patterns = [
     new RegExp(`["']?error_code["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
     new RegExp(`["']?errorCode["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
-    new RegExp(`[?&]error_code=${n}(?:[&#\\s]|$)`, 'i'),
-    new RegExp(`error_code\\\\?["']?\\s*:\\s*\\\\?["']?${n}(?!\\d)`, 'i')
+    new RegExp(`[?&]error_code=${n}(?:[&#\\s"']|$)`, 'i'),
+    new RegExp(`error_code\\\\?["']?\\s*:\\s*\\\\?["']?${n}(?!\\d)`, 'i'),
+    // ✅ THÊM 3 pattern dưới đây:
+    new RegExp(`["']?error["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),  // "error":282
+    new RegExp(`["']?code["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),   // "code":282
+    new RegExp(`error\\s+${n}(?!\\d)`, 'i')                                // error 282
   ];
 
   return patterns.some((pattern) => pattern.test(source));
@@ -332,21 +338,35 @@ function extractSignals(probe) {
     '';
   const vanity = (html.match(/"userVanity"\s*:\s*"([^"]*)"/) || [])[1] || '';
 
+  // ✅ THÊM: tính die282/die956 sớm để checkpoint không đè
+  const die282 =
+    hasFbErrorCode(html, 282) ||
+    /"error"\s*:\s*282\b/.test(decodeEntities(html)) ||
+    /"error_code"\s*:\s*282\b/.test(decodeEntities(html));
+
+  const die956 =
+    hasFbErrorCode(html, 956) ||
+    /"error"\s*:\s*956\b/.test(decodeEntities(html)) ||
+    /"error_code"\s*:\s*956\b/.test(decodeEntities(html));
+
+  const sig = {          // ← giữ nguyên dòng này
+    httpStatus: probe.status,
+    finalUrl,
+    networkError: probe.error || null,
+    html,
+
+    // ---- die / khoá ----
+    die282,               // ✅ THAY biểu thức dài bằng biến vừa tính
+    die956,               // ✅ THAY biểu thức dài bằng biến vừa tính
   const sig = {
     httpStatus: probe.status,
     finalUrl,
     networkError: probe.error || null,
     // Giữ HTML để nhánh kiểm tra mobile có thể xác minh UID và avatar.
     html,
-
     // ---- die / khoá ----
-    die282:
-      hasFbErrorCode(html, 282) ||
-      /"error"\s*:\s*282\b/.test(decodeEntities(html)),
-    
-    die956:
-      hasFbErrorCode(html, 956) ||
-      /"error"\s*:\s*956\b/.test(decodeEntities(html)),
+    die282,
+    die956,
 
     disabled: hasAny(lower, [
       'tài khoản của bạn đã bị vô hiệu',
@@ -504,10 +524,30 @@ function probeList(target) {
 
   return list;
 }
-/** Chốt kết quả từ tất cả các lần probe */
 function classify(probes, target) {
   const sigs = probes.map(extractSignals);
   const evidence = [];
+
+  // Ưu tiên mã lỗi từ TẤT CẢ probe trước khi xét checkpoint.
+  const p282 = sigs.find((s) => s.die282);
+  if (p282) {
+    return {
+      status: 'DIE_282',
+      evidence: ['Facebook trả error_code 282'],
+      probes: sigs,
+      target,
+    };
+  }
+
+  const p956 = sigs.find((s) => s.die956);
+  if (p956) {
+    return {
+      status: 'DIE_956',
+      evidence: ['Facebook trả error_code 956'],
+      probes: sigs,
+      target,
+    };
+  }
   // 🔥 STRICT CHECK ưu tiên: dùng trang mobile để phán đoán chuẩn hơn
   if (target && target.type === 'uid') {
     const mobileSig = sigs.find(
@@ -589,7 +629,6 @@ function classify(probes, target) {
   const find = (fn) => sigs.find(fn);
 
   // 1) Lỗi cứng từ Facebook
-  const p282 = find((s) => s.die282);
   if (p282) {
     return {
       status: 'DIE_282',
