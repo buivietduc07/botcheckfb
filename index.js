@@ -72,7 +72,23 @@ function hasAny(haystack, needles) {
   }
   return false;
 }
+function hasFbErrorCode(html, code) {
+  const source = decodeEntities(String(html || ''))
+    .replace(/\\u0022/gi, '"')
+    .replace(/\\u003a/gi, ':')
+    .replace(/\\u003d/gi, '=');
 
+  const n = String(code);
+
+  const patterns = [
+    new RegExp(`["']?error_code["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
+    new RegExp(`["']?errorCode["']?\\s*[:=]\\s*["']?${n}["']?(?!\\d)`, 'i'),
+    new RegExp(`[?&]error_code=${n}(?:[&#\\s]|$)`, 'i'),
+    new RegExp(`error_code\\\\?["']?\\s*:\\s*\\\\?["']?${n}(?!\\d)`, 'i')
+  ];
+
+  return patterns.some((pattern) => pattern.test(source));
+}
 function chunkArray(arr, size) {
   const out = [];
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
@@ -277,8 +293,8 @@ function checkMobileStrict(html, uid) {
                         /confirm your identity|we need to confirm|xác minh danh tính/i.test(html);
   const hasDisabled  = /account has been disabled|tài khoản.*(vô hiệu|khóa)/i.test(html);
   const hasSuspended = /account has been suspended|tài khoản.*tạm ngưng/i.test(html);
-  const has282       = /"error_code"\s*:\s*"?282"?/.test(html);
-  const has956       = /"error_code"\s*:\s*"?956"?/.test(html);
+  const has282 = hasFbErrorCode(html, 282);
+  const has956 = hasFbErrorCode(html, 956);
 
   const badTitle = !ogTitle || /^(facebook|log in to facebook|đăng nhập facebook|facebook\s*[–-]\s*log)/i.test(ogTitle);
 
@@ -325,13 +341,12 @@ function extractSignals(probe) {
 
     // ---- die / khoá ----
     die282:
-      /"error_code"\s*:\s*"?282"?/.test(html) ||
-      /[?&]error_code=282\b/.test(html) ||
-      /"error"\s*:\s*282\b/.test(html),
+      hasFbErrorCode(html, 282) ||
+      /"error"\s*:\s*282\b/.test(decodeEntities(html)),
+    
     die956:
-      /"error_code"\s*:\s*"?956"?/.test(html) ||
-      /[?&]error_code=956\b/.test(html) ||
-      /"error"\s*:\s*956\b/.test(html),
+      hasFbErrorCode(html, 956) ||
+      /"error"\s*:\s*956\b/.test(decodeEntities(html)),
 
     disabled: hasAny(lower, [
       'tài khoản của bạn đã bị vô hiệu',
